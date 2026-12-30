@@ -1,5 +1,5 @@
 // =====================================
-// KSIĄŻKA WYDARZEŃ ss
+// KSIĄŻKA WYDARZEŃ
 // =====================================
 
 function ensureKsiazkaState() {
