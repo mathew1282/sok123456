@@ -1126,7 +1126,7 @@ async function usunWpisKsiazkiGroup(indexes) {
 }
 
 
-/** Okno wyboru wpisu z grupy (ta sama godzina) – potem normalna edycja */
+/** Okno wyboru / kolejności wpisów z grupy (ta sama godzina) */
 function edytujWpisKsiazkiGroup(indexes) {
     ensureKsiazkaState();
     if (!Array.isArray(indexes) || !indexes.length) return;
@@ -1160,9 +1160,11 @@ function edytujWpisKsiazkiGroup(indexes) {
         const overdue = (!entry.zrobione && isOverdue(entry)) ? " ⚠" : "";
         const patrolLabel = (entry.patrole || []).map(i => getPatrolName(i)).filter(Boolean).join(", ");
         return `
-        <div style="background:var(--bg-input); border:1px solid var(--border); border-radius:10px; padding:12px 14px; margin-bottom:10px;">
+        <div class="ks-group-card" draggable="true" data-index="${index}"
+             style="background:var(--bg-input); border:1px solid var(--border); border-radius:10px; padding:12px 14px; margin-bottom:10px; cursor:grab;">
             <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:10px; margin-bottom:8px; flex-wrap:wrap;">
                 <div style="font-size:13px; color:var(--text-dim);">
+                    <span style="margin-right:6px; opacity:0.55; user-select:none;">☰</span>
                     <strong style="color:var(--text);">${escapeHtml(entry.godzinaStart || "—")}</strong>
                     ${entry.data ? " · " + escapeHtml(entry.data) : ""}
                     ${patrolLabel ? " · " + escapeHtml(patrolLabel) : ""}
@@ -1188,9 +1190,9 @@ function edytujWpisKsiazkiGroup(indexes) {
                 <span style="font-size:13px; color:var(--text-dim);">${entries.length} wpisy</span>
             </div>
             <p style="margin:0 0 12px 0; font-size:13px; color:var(--text-dim);">
-                Wybierz wpis z tej godziny, który chcesz edytować.
+                Przeciągnij kafelki, aby ustawić kolejność wpisów. Kolejność zostanie zapisana w książce.
             </p>
-            <div style="flex:1; overflow:auto; min-height:0; margin-bottom:14px;">
+            <div id="ksGroupCardsContainer" style="flex:1; overflow:auto; min-height:0; margin-bottom:14px;">
                 ${cards}
             </div>
             <div class="modal-actions">
@@ -1199,12 +1201,85 @@ function edytujWpisKsiazkiGroup(indexes) {
         </div>`;
 
     document.body.appendChild(overlay);
+
+    // --- Drag & drop ---
+    const container = overlay.querySelector("#ksGroupCardsContainer");
+    let dragged = null;
+
+    function getDragAfterElement(container, y) {
+        const els = [...container.querySelectorAll(".ks-group-card:not(.dragging)")];
+        return els.reduce((closest, child) => {
+            const box = child.getBoundingClientRect();
+            const offset = y - box.top - box.height / 2;
+            if (offset < 0 && offset > closest.offset) {
+                return { offset: offset, element: child };
+            }
+            return closest;
+        }, { offset: Number.NEGATIVE_INFINITY }).element;
+    }
+
+    container.querySelectorAll(".ks-group-card").forEach(card => {
+        card.addEventListener("dragstart", (e) => {
+            dragged = card;
+            card.style.opacity = "0.45";
+            card.classList.add("dragging");
+            e.dataTransfer.effectAllowed = "move";
+        });
+        card.addEventListener("dragend", () => {
+            card.style.opacity = "1";
+            card.classList.remove("dragging");
+            dragged = null;
+        });
+        card.addEventListener("dragover", (e) => {
+            e.preventDefault();
+            if (!dragged) return;
+            e.dataTransfer.dropEffect = "move";
+            const after = getDragAfterElement(container, e.clientY);
+            if (after == null) {
+                container.appendChild(dragged);
+            } else {
+                container.insertBefore(dragged, after);
+            }
+        });
+    });
+
+    // Zapis kolejności
+    const saveOrder = async () => {
+        const cardsNow = [...container.querySelectorAll(".ks-group-card")];
+        const newOrderIndexes = cardsNow.map(c => parseInt(c.dataset.index, 10)).filter(n => !isNaN(n));
+        if (newOrderIndexes.length < 2) return;
+
+        // Przestaw wpisy w głównej tablicy na pozycjach zajmowanych przez tę grupę
+        const sortedPositions = [...newOrderIndexes].sort((a, b) => a - b);
+        const reorderedEntries = newOrderIndexes.map(i => appState.ksiazkaWydarzen[i]);
+        sortedPositions.forEach((pos, i) => {
+            if (reorderedEntries[i]) appState.ksiazkaWydarzen[pos] = reorderedEntries[i];
+        });
+
+        if (typeof saveState === "function") await saveState();
+        if (typeof renderKsiazka === "function") renderKsiazka(false);
+        if (typeof showToast === "function") showToast("✅ Kolejność zapisana");
+    };
+
+    container.addEventListener("drop", (e) => {
+        e.preventDefault();
+        saveOrder();
+    });
+
+    // Nadpisz zamknięcie, żeby zawsze zapisało kolejność
+    window.closeKsiazkaGroupEditModal = function () {
+        saveOrder().finally(() => {
+            const m = document.getElementById("ksiazkaGroupEditModal");
+            if (m) m.remove();
+        });
+    };
 }
 
 function closeKsiazkaGroupEditModal() {
     const m = document.getElementById("ksiazkaGroupEditModal");
     if (m) m.remove();
 }
+
 
 
 // =====================================
